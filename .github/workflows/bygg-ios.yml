@@ -1,0 +1,88 @@
+# Bygger iPhone-appen på en Mac hos GitHub, med den senaste konserter.json inbyggd, och tar skärmbilder i simulatorn.
+# Startas för hand: Actions → "Bygg iOS-appen" → Run workflow.
+# Färdiga filer under körningen, "Artifacts": ios-skarmbilder (ljust och mörkt läge) och ios-simulator-app.
+# Koden hämtas från det privata repot stalbin/svenska-kyrkans-konserter med CODE_DEPLOY_KEY.
+# Signering och uppladdning till App Store kräver ett Apple Developer-konto och läggs till när det finns.
+name: Bygg iOS-appen
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bygg:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Hämta koden
+        uses: actions/checkout@v4
+        with:
+          repository: stalbin/svenska-kyrkans-konserter
+          ssh-key: ${{ secrets.CODE_DEPLOY_KEY }}
+          path: kod
+
+      - name: Senaste datan in i appen
+        run: cp konserter.json kod/data/konserter.json
+
+      - name: Skapa Xcode-projektet
+        working-directory: kod/ios
+        run: |
+          brew install xcodegen
+          xcodegen generate
+          xcodebuild -version
+
+      - name: Bygg för simulatorn
+        working-directory: kod/ios
+        run: |
+          set -o pipefail
+          xcodebuild -project Kyrkokonserter.xcodeproj -scheme Kyrkokonserter -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 \
+            | grep -vE '^(note:|\s*$)' | tail -n 200
+
+      - name: Skärmbilder i simulatorn
+        working-directory: kod/ios
+        run: |
+          # Största iPhone-simulatorn (App Store vill ha 6,9-tumsbilder)
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)["devices"]
+          ph = [x for k, v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone")]
+          best = [x for x in ph if "Pro Max" in x["name"]] or ph
+          print(best[-1]["udid"]); print(best[-1]["name"], file=sys.stderr)')
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b > /dev/null
+          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 \
+            --cellularBars 4 --wifiBars 3 || true
+          xcrun simctl spawn "$UDID" defaults write -g AppleLanguages -array sv
+          xcrun simctl spawn "$UDID" defaults write -g AppleLocale sv_SE
+          xcrun simctl install "$UDID" build/Build/Products/Release-iphonesimulator/Kyrkokonserter.app
+          mkdir -p skarmbilder
+          xcrun simctl launch "$UDID" se.kyrkokonserter.app
+          sleep 20
+          xcrun simctl io "$UDID" screenshot skarmbilder/ios-ljus.png
+          xcrun simctl ui "$UDID" appearance dark
+          sleep 5
+          xcrun simctl io "$UDID" screenshot skarmbilder/ios-mork.png
+          ls -l skarmbilder
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-skarmbilder
+          path: kod/ios/skarmbilder/*.png
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Packa simulatorappen
+        working-directory: kod/ios/build/Build/Products/Release-iphonesimulator
+        run: zip -qr "$GITHUB_WORKSPACE/Kyrkokonserter-simulator.zip" Kyrkokonserter.app
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator-app
+          path: Kyrkokonserter-simulator.zip
+          retention-days: 7
