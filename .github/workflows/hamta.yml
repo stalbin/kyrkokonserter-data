@@ -1,0 +1,59 @@
+# Hämtar konserter och musikgudstjänster från Svenska kyrkans kalender och lägger konserter.json här i datarepot,
+# som appen läser (raw.githubusercontent.com). Körs varje natt och kan startas för hand:
+# Actions → "Hämta konserter" → Run workflow.
+# Koden (hämtaren) ligger i det privata repot stalbin/svenska-kyrkans-konserter och hämtas med CODE_DEPLOY_KEY,
+# en läsnyckel som är inlagd som "deploy key" där.
+# Hemligheter här i datarepot: CODE_DEPLOY_KEY, SVK_CALENDAR_KEY, SVK_API_KEY.
+name: Hämta konserter
+
+on:
+  schedule:
+    - cron: "45 1 * * *"   # 01:45 UTC (02:45 svensk vintertid)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hamta
+  cancel-in-progress: false
+
+jobs:
+  hamta:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Hämta koden
+        uses: actions/checkout@v4
+        with:
+          repository: stalbin/svenska-kyrkans-konserter
+          ssh-key: ${{ secrets.CODE_DEPLOY_KEY }}
+          path: kod
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Installera
+        run: pip install -r kod/scraper/requirements.txt
+
+      - name: Hämta
+        env:
+          SVK_CALENDAR_KEY: ${{ secrets.SVK_CALENDAR_KEY }}
+          SVK_API_KEY: ${{ secrets.SVK_API_KEY }}
+        run: |
+          if [ -z "$SVK_CALENDAR_KEY" ]; then echo "Hemligheten SVK_CALENDAR_KEY saknas"; exit 1; fi
+          python kod/scraper/fetch.py
+
+      - name: Publicera
+        run: |
+          cp kod/data/konserter.json konserter.json
+          cp kod/play-store/privacy-policy.md privacy-policy.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add konserter.json privacy-policy.md
+          if git diff --cached --quiet; then echo "Ingen ny data"; exit 0; fi
+          git commit -m "Data $(date -u +%F)"
+          git push
