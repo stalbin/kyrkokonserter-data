@@ -93,13 +93,19 @@ jobs:
             sleep "$W"
             xcrun simctl io "$UDID" screenshot "skarmbilder/$F.png"
           }
-          # Butikssidan: listan, ett län, länsvalet, en sökning och mörkt läge
+          # Butikssidan: listan, ett län, länsvalet, en sökning och mörkt läge (-screenshots döljer rutorna om provperioden)
           shoot butik/1-lista 20
           shoot butik/2-lan 12 -counties '("Stockholms län")'
           shoot butik/3-lansval 12 -shot counties
           shoot butik/4-sok 12 -query Bach
           xcrun simctl ui "$UDID" appearance dark
           shoot butik/5-morkt 12
+          xcrun simctl ui "$UDID" appearance light
+          # App Store-granskningen av köpen (kyrko_unlock_app: låssidan, kyrko_trial_2_days: välkomstrutan).
+          # Simulatorn har inga produkter, så ett exempelpris visas (ändra om priset i App Store Connect ändras)
+          mkdir -p skarmbilder/kop
+          shoot kop/unlock-locked-sv 12 -shot locked -shotPrice "12 kr"
+          shoot kop/trial-welcome-sv 12 -shot welcome -shotPrice "12 kr"
           for f in skarmbilder/*/*.png; do
             echo "$f $(sips -g pixelWidth -g pixelHeight "$f" | awk '/pixel/ {printf "%s ", $2}')"
           done
