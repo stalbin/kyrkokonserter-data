@@ -50,10 +50,12 @@ jobs:
       - name: Publicera
         run: |
           cp kod/data/konserter.json konserter.json
+          # Små filer per län för hemskärmens widget i iPhone-appen
+          rm -rf widget && cp -r kod/data/widget widget
           cp kod/play-store/privacy-policy.md privacy-policy.md
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add konserter.json privacy-policy.md
+          git add -A konserter.json privacy-policy.md widget
           if git diff --cached --quiet; then echo "Ingen ny data"; exit 0; fi
           git commit -m "Data $(date -u +%F)"
           git push
